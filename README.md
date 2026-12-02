@@ -10,10 +10,10 @@
 
 **核心目的：方便、快捷地覆写「ISP 静态 IP 出口」。**
 
-- 🏠 **把流量钉死到 ISP 静态住宅 IP 出口** —— 给 AI（Claude / ChatGPT 等）、指纹浏览器或指定端口，绑定一个干净的家庭宽带住宅 IP，避免机房 IP 被风控、频繁验证、封号。
+- 🏠 **把流量钉死到 ISP 静态住宅 IP 出口** —— 给 AI（**OpenAI / Claude / Google AI** 三大平台）、指纹浏览器或指定端口，绑定一个干净的家庭宽带住宅 IP，避免机房 IP 被风控、频繁验证、封号。
 - 🔁 **住宅 IP 不能直连？自动加跳板** —— 住宅节点自动挂 `dialer-proxy` 借道你选的「高速中转」分组出站，无需手写链式代理。
 - 📜 **输出「扩展脚本」形式（推荐）** —— 生成的不是死配置，而是一段 `main(params)` JS 覆写脚本，**挂在原订阅上，订阅更新后自动重新生效**，无需每次重做。也支持完整 YAML 与 ClashMi 兼容格式。
-- 🛡️ **顺手把 DNS 也堵上** —— 一键开启 fake-ip + 全加密 DoH + respect-rules，从根源防 DNS 泄漏。
+- 🛡️ **顺手把 DNS 与 WebRTC 也堵上** —— 一键开启 fake-ip + 全加密 DoH + respect-rules 防 DNS 泄漏；STUN 常用端口统一走 AI 出口，防 WebRTC 暴露真实 IP。
 
 > 简言之：**你负责勾节点、填住宅 IP；它负责把覆写脚本写好。**
 
@@ -23,7 +23,7 @@
 
 | 场景 | 怎么用 |
 | --- | --- |
-| **AI 服务走静态住宅 IP** | 把 `anthropic.com` / `claude.ai` 等 AI 域名出口指向住宅节点，IP 干净、信任分高、不易触发验证。 |
+| **AI 服务走静态住宅 IP** | 把 ChatGPT、Claude、Gemini / AI Studio 等 AI 域名出口指向住宅节点，IP 干净、信任分高、不易触发验证。 |
 | **指纹浏览器独立出口** | 给 AdsPower 的本地端口（如 `socks://127.0.0.1:1080`）绑定专用住宅节点，做到**账号级流量隔离**。 |
 | **住宅 IP 直连差 / 连不上** | 住宅节点借道「高速中转」分组出站，延迟更稳，无需手动配链式代理。 |
 | **防 DNS / WebRTC 泄漏** | 开启 DNS 防泄漏（可选 TUN 全局劫持），AI 出口 IP 与 DNS 出口一致。 |
@@ -32,16 +32,24 @@
 
 ## 快速开始
 
-需要 **Node 18+**（用到内置 `fetch`）。
+需要 **Node 18+**（用到内置 `fetch`）。生成逻辑与网页在子模块 `core/`（[verge-core](https://github.com/jcoder-stack/verge-core)）里，克隆时需一并拉取：
 
 ```bash
+git clone --recursive https://github.com/jcoder-stack/verge-plugin.git
 cd verge-plugin
-npm install
+npm install          # postinstall 会顺带安装 core 的依赖
 npm start
 # 浏览器打开 http://127.0.0.1:7788
 ```
 
-> 开发模式：`npm run dev`（文件变更自动重启）；运行测试：`npm test`。
+已克隆过的仓库更新代码：
+
+```bash
+git pull && git submodule update --init
+```
+
+> 开发模式：`npm run dev`（文件变更自动重启）；运行测试：`npm test`（同时跑插件与 core 的测试）。
+> 服务只监听 `127.0.0.1:7788`，端口可用环境变量 `PORT` 修改。
 
 ---
 
@@ -49,26 +57,33 @@ npm start
 
 ```text
 verge-plugin/
-├── src/                      后端 + 前端源码
-│   ├── server.js             服务入口：Express 装配、托管 web/、挂载路由
+├── src/                        本地服务（Express 外壳）
+│   ├── server.js               服务入口：托管 core/web 与 web-overlay、挂载路由
 │   ├── routes/
-│   │   └── api.js            三个接口：/api/fetch、/api/parse、/api/generate
-│   ├── lib/                  纯逻辑模块（与 HTTP 无关，易测试）
-│   │   ├── subscription.js   订阅 Base64 解码 + 节点/分组摘要
-│   │   ├── generate-yaml.js  生成完整 YAML / ClashMi 覆写
-│   │   └── generate-script.js 生成 JS 覆写脚本（main(params) 形式）
-│   └── web/                  浏览器前端（被 server.js 静态托管）
-│       ├── index.html        页面结构
-│       ├── app.js            前端交互逻辑
-│       └── style.css         样式
-├── test/                     接口测试（node:test，覆盖生成各路径）
-├── docs/                     文档与截图
-├── package.json
-└── README.md
+│   │   └── api.js              三个接口：/api/fetch、/api/parse、/api/generate
+│   └── web-overlay/
+│       └── transport.js        网页 ↔ 本地服务的通信适配
+├── core/                       子模块 verge-core：生成逻辑 + 网页（与浏览器扩展共用）
+│   ├── lib/                    纯逻辑模块（与 HTTP 无关，易测试）
+│   │   ├── subscription.js     订阅 Base64 解码 + 节点/分组摘要
+│   │   ├── generate-yaml.js    生成完整 YAML / ClashMi 覆写
+│   │   ├── generate-script.js  生成 JS 覆写脚本（main(params) 形式）
+│   │   ├── dns.js              DNS 防泄漏段（两条生成路径共用）
+│   │   ├── stun.js             UDP / WebRTC（STUN）防泄漏规则
+│   │   └── ai-target.js        AI 出口目标回退链
+│   ├── web/                    浏览器前端（被 server.js 静态托管）
+│   │   ├── index.html          页面结构 + 默认 AI 规则列表
+│   │   ├── app.js              前端交互逻辑
+│   │   ├── ai-platforms.js     三大 AI 平台规则保底
+│   │   └── node-filter.js      节点列表过滤
+│   └── test/                   core 单元测试
+├── test/                       插件接口测试（node:test）
+├── docs/                       文档与截图
+└── package.json
 ```
 
-- **`src/web/` 就是"网页本身"**——浏览器直接访问的页面，不是后端代码。
-- **`src/lib/` 是核心生成逻辑**——与 Express 解耦，路由层只负责收参、校验、分发。
+- **`core/web/` 就是"网页本身"**——浏览器直接访问的页面，不是后端代码。
+- **`core/lib/` 是核心生成逻辑**——与 Express 解耦，路由层只负责收参、校验、分发。
 
 ---
 
@@ -127,7 +142,7 @@ verge-plugin/
 - 子标签：**订阅 URL** / **粘贴 YAML**；分组名默认 `直连住宅`。
 - ⚠️ **必须勾选**节点，被勾的代理才会注入，并出现在第 ③ 步「出口目标」下拉里。
 
-### ③ AI / Claude 出口规则 ⭐
+### ③ AI 出口规则（OpenAI / Claude / Google AI）⭐
 
 决定哪些流量走住宅出口、从哪个住宅出。
 
@@ -138,22 +153,37 @@ verge-plugin/
   - `[住宅组] 住宅节点` → 在组内切换具体住宅来换出口 IP
   - 填**具体节点名** → 把出口钉死到该节点
 - **AI 总出口开关组**（可选）：把「直连住宅 + 中转住宅」打包成一个开关组（默认名 `AI 总出口`），客户端里一键切「直连 ↔ 中转」。
-- **AI 规则列表**：已内置整套 Claude 域名 / IP-CIDR / GEOSITE 规则。支持 `DOMAIN` / `DOMAIN-SUFFIX` / `DOMAIN-KEYWORD` / `IP-CIDR` / `IP-CIDR6` / `IP-ASN` 等前缀，**裸域名**默认按 `DOMAIN-SUFFIX` 处理，末尾修饰符（如 `no-resolve`）保留。
+- **AI 规则列表**：出厂预填约 120 条，按段落组织：
+
+  | 段落 | 内容 |
+  | --- | --- |
+  | 自检 | `cloudflare.com/cdn-cgi/trace`、dnsleaktest、ipleak 等，与 AI 同链路，用来核对出口 IP 与 DNS |
+  | OpenAI / ChatGPT / Codex | 主域名、`GEOSITE,openai`、CDN / Azure、Arkose 人机验证、LiveKit 语音、监控 |
+  | Claude / Anthropic | 主域名、`GEOSITE,anthropic`、CDN、认证、遥测、IP 段 / ASN 兜底 |
+  | Google AI / Gemini | Gemini、`GEOSITE,google-deepmind`、AI Studio / Gemini API、Vertex AI、Code Assist、Antigravity / Jules、NotebookLM / Labs、Workspace 内的 Gemini |
+  | Gemini 页面依赖 | `accounts.google.com`、`www.google.com`、GA / GTM 等 9 条，与主站同出口避免同账号跨地区。**代价**：Google 搜索、全部 Google 登录与各网站的 GA / GTM 也会走住宅，不需要可删本段 |
+
+  不整体放行 `google.com` / `googleapis.com`，避免 YouTube、下载等大流量占用住宅 IP。
+  支持 `DOMAIN` / `DOMAIN-SUFFIX` / `DOMAIN-KEYWORD` / `GEOSITE` / `IP-CIDR` / `IP-CIDR6` / `IP-ASN` 等前缀，**裸域名**默认按 `DOMAIN-SUFFIX` 处理，末尾修饰符（如 `no-resolve`）保留。
+- **三大平台保底**：生成前会以预填列表为准，自动补回 OpenAI / Claude / Google AI 段落里缺失的规则，并在生成状态中提示「已自动补回 …」。自定义追加的规则保留不动。（浏览器刷新曾恢复过被删减的旧内容，导致脚本里只剩 OpenAI 一部分。）
 - **AI 规则集（rule-providers）**：每行一个 URL 或 `name|url|behavior|interval`，生成 `rule-providers` 并前置 `RULE-SET` 规则。
 
-**DNS 防泄漏**（默认开启，推荐）及其两个子选项见下图与 [DNS 防泄漏](#dns-防泄漏) 一节：
+**DNS 防泄漏**（默认开启，推荐）及其子选项见下图与 [DNS 防泄漏](#dns-防泄漏) 一节：
 
 ![AI 规则集、DNS 防泄漏与两个高级折叠面板](docs/images/ui-dns-ext.png)
 
 - └ **作为 LAN DNS 服务器开放**：默认只听 `127.0.0.1:1053`；勾选后听 `0.0.0.0:1053`，供同网段设备 / 软路由使用。
-- └ **同时启用 TUN 模式 + DNS 劫持**：强制 `tun.enable + dns-hijack`，让 CLI / Docker 等系统级应用的 DNS 也无法绕过防泄漏。**首次需管理员授权**，可能与企业 VPN / Docker 冲突。
+- └ **同时启用 TUN 模式 + DNS 劫持**：写入 `tun.enable + dns-hijack`。**Clash Verge 会用自己「TUN 设置」覆盖整个 tun 块**，在 Verge 里仍需到界面打开 TUN；本项只对 ClashMi、裸 mihomo 等自行管理 TUN 的宿主直接生效。
+- └ **普通境外域名的 DNS 也经 AI 总出口发出**（默认不勾）：勾选后 DNS 泄漏检测固定显示住宅所在地；代价是解析变慢，住宅断线时普通境外网站的解析也受影响。详见 [DNS 防泄漏](#dns-防泄漏)。
+- **UDP / WebRTC 防泄漏**（默认勾选）：见 [WebRTC / STUN 防泄漏](#webrtc--stun-防泄漏)。
 
 ### 高级：端口映射 与 扩展 Hook 📜
 
 ![特定端口代理入口与自定义扩展 Hook（main(params) 形式）](docs/images/ui-advanced.png)
 
 - **特定端口代理入口**：点「+ 添加端口映射」，为本地端口绑定出口。
-  例：AdsPower 连 `socks://127.0.0.1:1080`，目标填**住宅节点名**（最终出口，**不要填中转分组**）。生成 `listeners` + `IN-PORT` 规则。
+  例：AdsPower 连 `socks://127.0.0.1:1080`，目标填**住宅节点名**或 `AI 总出口`（最终出口，**不要填中转分组**）。生成 `listeners` + `IN-PORT` 规则。
+  端口入口**只监听 `127.0.0.1`**（`listen` 字段），不会暴露给局域网。
 - **用户自定义扩展 Hook**：追加一段 `main(params)` 形式的 JS 变换。YAML 输出时在服务端 vm 沙箱执行；JS 输出时原样嵌入脚本末尾（IIFE 隔离）。适合在生成结果上再做个性化改写。
 
 ### ④ 生成（中栏）
@@ -186,14 +216,46 @@ verge-plugin/
 
 ## DNS 防泄漏
 
-参考 [七尺鱼 DNS 防泄漏方案](https://github.com/qichiyuhub/rule/blob/main/config/mihomo/configdns.yaml)。启用后**整体替换**订阅里的 DNS 与 sniffer 配置，**全局生效**：
+参考 [七尺鱼 DNS 防泄漏方案](https://github.com/qichiyuhub/rule/blob/main/config/mihomo/configdns.yaml)。启用后**整体替换**订阅里的 DNS 与 sniffer 配置（`fake-ip`，`fake-ip-range: 28.0.0.1/8`，`respect-rules: true`），按用途分层：
 
-- **DNS**：`enhanced-mode: fake-ip`，nameserver 全走加密 DoH；境外用 `8.8.8.8` + `1.1.1.1` 双 DoH 并发，单点抖动无感切换。
-- **respect-rules**：DNS 解析跟随路由规则——走代理的域名由代理端远程解析，直连域名走国内加密 DoH，杜绝泄漏。
+| 层 | 用途 | 上游 |
+| --- | --- | --- |
+| `nameserver-policy`（AI） | AI 规则里的域名 | `1.1.1.1` DoH，**经 AI 总出口发出**，解析结果与真实出口同区域 |
+| `nameserver-policy`（国内） | `geosite:cn` | 阿里 / 腾讯 DoH（纯 IP 多入口） |
+| `direct-nameserver` | 直连出站的域名 | 阿里 / 腾讯 DoH |
+| `nameserver`（兜底） | 其余境外域名（含 DNS 检测站的随机域名） | `1.1.1.1` + `8.8.8.8` DoH，默认 `#RULES` 按规则选出口；勾选「普通境外域名的 DNS 也经 AI 总出口发出」后固定 `#AI 总出口` |
+| `proxy-server-nameserver` | 机场节点域名 | **继承订阅自带的 DNS**（见下） |
+
+- **国内 DoH 用纯 IP**（`223.5.5.5` / `223.6.6.6` / `1.12.12.12` / `120.53.53.53`）：不依赖 bootstrap 解析，任一入口可达即可。
+- **节点域名继承订阅 DNS**：部分机场只有自家 DoH 能给出可用入口（分区解析），公共 DNS 解析出的 IP 握不上手。继承时会过滤：
+  - `#出站` 后缀（节点解析只能直连）、`system` / `dhcp`、境外公共 DNS；
+  - **本机回环地址**（`127.x` / `localhost` / `::1`）：有的订阅（如 MESL）把节点 DNS 指向自身的 `dns.listen`（`udp://127.0.0.1:7874`），而本配置会把 listen 改成 1053，原地址无人监听，会导致**全部节点失败**，因此回退到订阅的 `nameserver`。
+  - 过滤后为空则用国内 DoH。
 - **sniffer**：HTTP / TLS / QUIC 嗅探，配合 fake-ip 还原真实目标域名。
-- **fake-ip-filter**：排除不兼容 fake-ip 的域名（局域网发现、推送服务等）。
+- **fake-ip-filter**：排除不兼容 fake-ip 的域名（局域网、校时、Windows 连通性检测等）。
+
+> **DNS 检测显示的位置**：不勾选「经 AI 总出口」时，dnsleaktest 等检测站显示的是当前普通节点所在地（例如机场节点在阿联酋就显示阿联酋）。这不算泄漏——AI 域名始终经住宅解析——但如果希望检测结果与住宅一致，就勾上该选项。
+>
+> **Clash Verge 的「DNS 覆写」请保持关闭**，否则 Verge 会接管 `dns.*` 字段，本配置的 DNS 段不生效。
 
 可选增强：**LAN DNS** 对外开放、**TUN 模式**全系统 DNS 劫持（见第 ③ 步）。
+
+---
+
+## WebRTC / STUN 防泄漏
+
+网页可以通过 WebRTC 向 STUN 服务器发 UDP 请求拿到你的真实 IP。如果 STUN 命中了订阅里的直连规则（例如国内 STUN），真实 IP 就会暴露，这与 DNS 无关。
+
+勾选「UDP / WebRTC 防泄漏」后，生成两条规则，排在端口入口（`IN-PORT`）之后、AI 规则之前：
+
+```text
+AND,((NETWORK,UDP),(DST-PORT,3478-3481/5349-5350/19302-19309)),AI 总出口
+AND,((NETWORK,UDP),(DST-PORT,3478-3481/5349-5350/19302-19309)),REJECT
+```
+
+- 出口支持 UDP 时，STUN 从住宅出去，检测到的是住宅 IP；
+- 出口不支持 UDP 时，mihomo 会跳过第一条，由第二条直接**拒绝**，不会回落到直连。
+- 代价：使用这些端口的会议、语音软件会绕行住宅或无法连接；非常用端口的 STUN 不在覆盖范围；没有住宅出口时不生成。
 
 ---
 
@@ -216,11 +278,31 @@ verge-plugin/
 
 ---
 
+## 常见问题
+
+**导入脚本后机场节点全部失败**
+多半是订阅的 DNS 写法特殊。先用最新代码重新生成（已兼容节点 DNS 指向本机 `dns.listen` 的订阅），再确认 Clash Verge 的「DNS 覆写」是关闭的。
+
+**Clash Verge 提示「扩展配置或脚本写入了由应用设置接管的字段」**
+Verge 会接管 `ipv6`、开启 DNS 覆写时的 `dns.*` 等字段，这些字段的值以 Verge 设置为准，提示本身不影响分流。
+
+**住宅接不上，中转节点本身正常**
+很多机场的节点**只放行 10000 以下的目标端口**，而住宅代理常用 12321 / 12324 这类高位端口，请求在机场这一段就被断开（日志里是 `EOF` 或 `ws closed`）。判断方法：经该节点访问 `http://portquiz.net:9999/` 能通、`http://portquiz.net:10000/` 不通。解决：向住宅商要 10000 以下的端口，或换不限端口的中转。
+
+**脚本里 AI 规则比预期少**
+用最新代码重新生成即可，三大平台的规则会自动补回；生成状态栏会提示补回了多少条。
+
+**怎么确认生效**
+打开 `https://www.cloudflare.com/cdn-cgi/trace`，`ip=` 应为住宅 IP；勾选「经 AI 总出口」后在 dnsleaktest.com 做 Extended test，应显示住宅所在地。
+
+---
+
 ## 安全提示
 
 - 扩展脚本在**服务端 Node `vm` 沙箱**执行（3 秒超时），可访问 `params`。**仅本地 `127.0.0.1` 使用，切勿暴露到公网。**
 - 订阅 URL 后端代理只转发 GET，`User-Agent` 伪装成 clash。
-- 住宅 IP 账号密码会出现在生成结果 / 预览里，分享前请脱敏。
+- 住宅 IP 账号密码会出现在生成结果 / 预览里，分享前请脱敏；生成的脚本不要提交到 git。
+- 不要把共享出口 IP（机场节点出口）加进住宅代理的 IP 白名单，同出口的其他用户会无需密码使用你的住宅。
 
 ---
 
