@@ -17,6 +17,11 @@ function vmRunHook(script, params) {
 
 const router = express.Router();
 
+// 拉取订阅时依次尝试的客户端标识：先用当前 Clash Verge Rev 的写法，再退到 mihomo 内核标识
+const SUBSCRIPTION_USER_AGENTS = ["clash-verge/v2.5.10", "clash.meta", "mihomo/1.19.0"];
+// 这些状态码通常表示「客户端不被接受」，值得换标识重试；404 / 5xx 等换了也没用
+const RETRY_STATUSES = new Set([400, 403, 406, 421]);
+
 // ------------------------------------------------------------------
 // POST /api/fetch  { url }  → 拉取订阅，返回原始 YAML 文本（绕过浏览器 CORS）
 // ------------------------------------------------------------------
@@ -26,13 +31,13 @@ router.post("/api/fetch", async (req, res) => {
     return res.status(400).json({ error: "missing url" });
   }
   try {
-    const r = await fetch(url, {
-      headers: {
-        // 多数订阅需要 clash 标识才返回 YAML
-        "User-Agent": "clash-verge/1.5.0",
-      },
-      redirect: "follow",
-    });
+    // 多数订阅需要 clash 标识才返回 YAML；部分机场还会按版本拒绝旧客户端
+    // （实测 clash-verge/1.5.0 → 403），被拒时依次换下一个标识重试。
+    let r;
+    for (const ua of SUBSCRIPTION_USER_AGENTS) {
+      r = await fetch(url, { headers: { "User-Agent": ua }, redirect: "follow" });
+      if (r.ok || !RETRY_STATUSES.has(r.status)) break;
+    }
     if (!r.ok) {
       return res.status(502).json({ error: `upstream ${r.status} ${r.statusText}` });
     }

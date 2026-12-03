@@ -286,3 +286,55 @@ test("POST /api/generate 透传 stunGuard 与 dnsViaAiExit", async () => {
   assert.ok(json.script.includes("19302-19309)),AI 总出口"));
   assert.ok(json.script.includes("https://8.8.8.8/dns-query#AI 总出口"));
 });
+
+// ------- /api/fetch：按客户端标识拒绝旧版本的订阅 -------
+// 实测部分机场对 clash-verge/1.5.0 返回 403，新版标识才返回 YAML。
+
+async function withSubServer(handler, fn) {
+  const http = require("http");
+  const srv = http.createServer(handler);
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  try {
+    return await fn(`http://127.0.0.1:${srv.address().port}/sub`);
+  } finally {
+    srv.close();
+  }
+}
+
+const SUB_YAML = "proxies:\n  - {name: a, type: socks5, server: 1.1.1.1, port: 1}\nproxy-groups: []\nrules: []\n";
+
+test("/api/fetch: 首个标识即被接受时直接返回，且使用新版 Clash Verge 标识", async () => {
+  const seen = [];
+  await withSubServer((req, res) => { seen.push(req.headers["user-agent"]); res.end(SUB_YAML); }, async (url) => {
+    const r = await post("/api/fetch", { url });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.ok, true);
+  });
+  assert.equal(seen.length, 1);
+  assert.match(seen[0], /^clash-verge\/v2\./);
+});
+
+test("/api/fetch: 被按版本拒绝（403 / 421）时换标识重试", async () => {
+  const seen = [];
+  await withSubServer((req, res) => {
+    const ua = req.headers["user-agent"];
+    seen.push(ua);
+    if (/clash-verge/.test(ua)) { res.statusCode = 403; return res.end("Forbidden"); }
+    res.end(SUB_YAML);
+  }, async (url) => {
+    const r = await post("/api/fetch", { url });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.ok, true);
+  });
+  assert.ok(seen.length >= 2, "应至少重试一次");
+});
+
+test("/api/fetch: 404 不重试，直接报上游错误", async () => {
+  let hits = 0;
+  await withSubServer((req, res) => { hits++; res.statusCode = 404; res.end("nope"); }, async (url) => {
+    const r = await post("/api/fetch", { url });
+    assert.equal(r.status, 502);
+    assert.match(r.json.error, /upstream 404/);
+  });
+  assert.equal(hits, 1);
+});
