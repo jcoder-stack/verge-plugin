@@ -163,10 +163,19 @@ verge-plugin/
   | Google AI / Gemini | Gemini、`GEOSITE,google-deepmind`、AI Studio / Gemini API、Vertex AI、Code Assist、Antigravity / Jules、NotebookLM / Labs、Workspace 内的 Gemini |
   | Gemini 页面依赖 | `accounts.google.com`、`www.google.com`、GA / GTM 等 9 条，与主站同出口避免同账号跨地区。**代价**：Google 搜索、全部 Google 登录与各网站的 GA / GTM 也会走住宅，不需要可删本段 |
 
-  不整体放行 `google.com` / `googleapis.com`，避免 YouTube、下载等大流量占用住宅 IP。
+  默认不整体放行 `google.com` / `googleapis.com`；需要的话勾选下面的「Google 全部服务」。
   支持 `DOMAIN` / `DOMAIN-SUFFIX` / `DOMAIN-KEYWORD` / `GEOSITE` / `IP-CIDR` / `IP-CIDR6` / `IP-ASN` 等前缀，**裸域名**默认按 `DOMAIN-SUFFIX` 处理，末尾修饰符（如 `no-resolve`）保留。
 - **三大平台保底**：生成前会以预填列表为准，自动补回 OpenAI / Claude / Google AI 段落里缺失的规则，并在生成状态中提示「已自动补回 …」。自定义追加的规则保留不动。（浏览器刷新曾恢复过被删减的旧内容，导致脚本里只剩 OpenAI 一部分。）
 - **AI 规则集（rule-providers）**：每行一个 URL 或 `name|url|behavior|interval`，生成 `rule-providers` 并前置 `RULE-SET` 规则。
+- **Google 全部服务也走 AI 出口**（默认不勾）：让同一个 Google 账号只露出住宅 IP。规则排在 AI 规则之后、订阅规则之前：
+
+  | 去向 | 域名 |
+  | --- | --- |
+  | AI 出口 | `google.com`、`*.google`、`google.com.hk`、`google.dev`、`googleapis.com`、`gstatic.com`、`googleusercontent.com`、`gmail.com`、`withgoogle.com`、`recaptcha.net` 等 |
+  | 按订阅原规则（大流量） | YouTube 全套（`youtube.com`、`googlevideo.com`、`ytimg.com`，以及 `youtubei.googleapis.com`）、Chrome / Android 下载（`dl.google.com`、`gvt1.com`）、Drive 文件下载 |
+  | 继续拦截 | 订阅里指向 REJECT 的 Google 广告规则原样保留 |
+
+  订阅里 Google 域名的**直连**规则不保留，避免向 Google 暴露本地 IP。代价是住宅流量增加，住宅断线时 Google 服务也受影响。需要有 AI 规则才生效。
 
 **DNS 防泄漏**（默认开启，推荐）及其子选项见下图与 [DNS 防泄漏](#dns-防泄漏) 一节：
 
